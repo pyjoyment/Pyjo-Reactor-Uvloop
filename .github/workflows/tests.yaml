@@ -121,11 +121,16 @@ jobs:
         shell: bash
         env:
           PYJO_REACTOR: Pyjo.Reactor.Uvloop
+          PYJOYMENT_REF: ${{ needs.pyjoyment.outputs.ref }}
           PYTHONDEVMODE: "1"
           PYJO_ASYNCIO_SLOW_CALLBACK: "5"
           PYTHONWARNINGS: error::SyntaxWarning,error::DeprecationWarning
           TEST_ONLINE: "1"
         run: |-
+          # The suite of Pyjoyment 0.6.0 gives the coroutines of callbacks a fixed
+          # time and reads their warnings with catch_warnings, which fail on this
+          # reactor; 0.6.1 waits for them (pyjoyment/Pyjoyment#688)
+          if [ "$PYJOYMENT_REF" = 0.6.0 ]; then rm t/Pyjo/Promise_async_await.py; fi
           uv run --project ../Pyjo-Reactor-Uvloop --with-editable . python -m Pyjo.Prove -l --color -j 4 --timeout 120 --capture-stderr --stderr-lines 1000 --formatter "junit=$GITHUB_WORKSPACE/junit/pyjoyment.xml" --formatter "markdown=$GITHUB_STEP_SUMMARY" -r t 2>&1 | tee prove.log
           if grep -n 'ResourceWarning:' prove.log; then exit 1; fi
 
