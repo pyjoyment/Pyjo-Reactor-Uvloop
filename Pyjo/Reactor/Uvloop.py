@@ -66,7 +66,8 @@ of :mod:`Pyjo.Server.Prefork` do, is written to on a signal while a loop of
 its own runs, as with the loop of :mod:`asyncio`, although uvloop sets one of
 its own. A timer of a loop of its own, as :func:`asyncio.sleep`, is never due
 before its time, as with the loop of :mod:`asyncio`, although libuv counts it
-in whole milliseconds, so it may be up to two milliseconds late.
+in whole milliseconds of a clock that lags behind, so it may be a few
+milliseconds late.
 
 uvloop runs on Linux and macOS, not on Windows, and on CPython, not on PyPy.
 The ``PYJO_ASYNCIO_SLOW_CALLBACK`` environment variable sets the
@@ -98,6 +99,7 @@ import signal
 import socket
 import sys
 import threading
+import time
 import weakref
 
 from collections.abc import Callable
@@ -124,6 +126,11 @@ class Pyjo_Reactor_Uvloop(Pyjo.Reactor.Asyncio.object):
         self._finalizer = weakref.finalize(self, Pyjo.Reactor.Asyncio._close, loop)  # pyright: ignore[reportPrivateUsage]
         Pyjo.Reactor.Asyncio._register()  # pyright: ignore[reportPrivateUsage]
         return loop
+
+
+# The clock that libuv reads, CLOCK_MONOTONIC of time.monotonic on Linux, and on macOS CLOCK_MONOTONIC_RAW, which counts
+# the sleep of the system, unlike time.monotonic
+_CLOCK = time.CLOCK_MONOTONIC_RAW if sys.platform == 'darwin' else time.CLOCK_MONOTONIC
 
 
 class _Loop(uvloop.Loop):  # pyright: ignore[reportUntypedBaseClass]
@@ -157,15 +164,18 @@ class _Loop(uvloop.Loop):  # pyright: ignore[reportUntypedBaseClass]
         self._halt = None
         self._halted = True
 
-    # libuv counts a timer in whole milliseconds from its clock, which it rounds down, and uvloop rounds the delay, so
-    # that a timer, as asyncio.sleep, is due up to a millisecond before its time by time.monotonic, where the loop of
-    # asyncio is never early; the delay is rounded up, with the millisecond that the clock loses (MagicStack/uvloop#755).
+    # libuv counts a timer in whole milliseconds from its clock, which it rounds down, and which on Linux is
+    # CLOCK_MONOTONIC_COARSE, a tick behind, so that a timer, as asyncio.sleep, would be due up to two milliseconds before
+    # its time by time.monotonic, where the loop of asyncio is never early; the delay is rounded up, with what the clock
+    # lags behind the one that it is read from now, which it never runs ahead of, so that no margin is needed, as the one
+    # millisecond of MagicStack/uvloop#755; the lag is held within 10 ms, should libuv read another clock than _CLOCK.
     # call_at of uvloop calls it too
     def call_later(
         self, delay: float, callback: Callable[..., Any], *args: Any, context: Any = None
     ) -> asyncio.TimerHandle:
         if 0 < delay < math.inf:
-            delay = (math.ceil(delay * 1000) + 1) / 1000
+            lag = min(max(time.clock_gettime(_CLOCK) - self.time(), 0), 0.01)
+            delay = math.ceil((delay + lag) * 1000) / 1000
         return super().call_later(delay, callback, *args, context=context)
 
     def __init__(self) -> None:

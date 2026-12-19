@@ -681,8 +681,9 @@ with subtest('Writer of a pipe whose reader has closed it'):
         reactor.remove(write)
     os.close(write)
 
-# Not in Mojolicious: libuv counts a timer in whole milliseconds of a clock that it rounds down, so that a timer of uvloop
-# is due up to a millisecond before its time, by the clock of time.monotonic, where the loop of asyncio is never early
+# Not in Mojolicious: libuv counts a timer in whole milliseconds of a clock that it rounds down, and that lags a tick
+# behind on Linux, so that a timer of uvloop is due up to two milliseconds before its time, by the clock of
+# time.monotonic, where the loop of asyncio is never early
 with subtest('Timer not due before its time'):
     with Pyjo.Reactor.Uvloop.new() as reactor:
         early = []
