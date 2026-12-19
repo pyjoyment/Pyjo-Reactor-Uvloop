@@ -87,14 +87,27 @@ linters it shares.
   it again; macOS reports no such error, and its `poll`, at 6 µs, would cost
   more than an event.
 - libuv counts a timer in whole milliseconds from `uv_now`, its clock rounded
-  down, and uvloop rounds the delay to them, so a timer, as `asyncio.sleep`,
-  was due up to a millisecond before its time by `time.monotonic`, where the
-  loop of asyncio is never early, and the tests of Pyjoyment that measure a
-  sleep with `time.monotonic`, as `t/Pyjo/Steps.py`, failed now and then.
-  `call_later` of `_Loop`, which `call_at` of uvloop calls too, rounds the
-  delay up to a millisecond and adds the one that the clock loses, as
-  MagicStack/uvloop#755 does in uvloop, until it is released; a delay of no
-  time stays a `call_soon` of uvloop.
+  down, and uvloop rounds the delay to them. On Linux that clock is
+  `CLOCK_MONOTONIC_COARSE`, which libuv takes when its resolution is a
+  millisecond or finer, and which is up to a tick behind `CLOCK_MONOTONIC`, so
+  `loop.time()` lags behind `time.monotonic` by up to two milliseconds, and
+  more when a tick of a virtual machine comes late. A timer, as
+  `asyncio.sleep`, would be due before its time by `time.monotonic` then, where
+  the loop of asyncio is never early, and the tests of Pyjoyment that measure a
+  sleep with `time.monotonic`, as `t/Pyjo/Steps.py`, would fail now and then.
+  `call_later` of `_Loop`, which `call_at` of uvloop calls too, adds to the
+  delay what `loop.time()` lags behind the clock that libuv reads, at the call,
+  and rounds it up to a millisecond. The clock of libuv never runs ahead of the
+  one that it reads, so the timer is not due before its time, however late the
+  tick within 10 ms, where a fixed margin, as the one millisecond of
+  MagicStack/uvloop#755, which covers only the rounding, leaves it early now
+  and then on Linux. The clock that libuv reads, `_CLOCK`, is `CLOCK_MONOTONIC`
+  of `time.monotonic` on Linux, and on macOS `CLOCK_MONOTONIC_RAW`, which
+  counts the sleep of the system, where `time.monotonic` is `CLOCK_UPTIME_RAW`,
+  which does not, so that the two differ by the time that the system slept. The
+  lag is held within 10 ms, so that should libuv read another clock, which CI
+  would not see on macOS, a timer is late by 10 ms at most, and not by the time
+  that the system slept. A delay of no time stays a `call_soon` of uvloop.
 - `Pyjo.Reactor._finalize` defers the cleanup of a finalizer that runs below a
   frame of a reactor or of its event loop, since pyjoyment/Pyjoyment#534,
   which takes the file of the module of the class of the reactor,
