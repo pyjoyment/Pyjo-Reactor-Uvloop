@@ -43,12 +43,10 @@ linters it shares.
 - The child of a fork, as a worker of `Pyjo.Server.Prefork`, moves to a new
   loop of its own, which `_fork` of `Pyjo.Reactor.Asyncio` makes with
   `_own_loop`, so of uvloop, as libuv of the parent is not the child's. `_fork`
-  of Pyjoyment 0.2.0 leaves the loop of the parent in `_OWN`, so the child
-  closes it at the exit of the interpreter: the loop of asyncio only reports
-  the closed kqueue on macOS, while libuv aborts the child before its
-  finalizers, as the one of `Pyjo.Server.Hot` that removes `hot.pid`. The
-  reactor needs the `_fork` of pyjoyment/Pyjoyment#497, which keeps it out of
-  `_OWN`, so Pyjoyment 0.3.0 at least.
+  keeps the loop of the parent out of `_OWN`, as the child would close it at
+  the exit of the interpreter otherwise: the loop of asyncio only reports the
+  closed kqueue on macOS, while libuv aborts the child before its finalizers,
+  as the one of `Pyjo.Server.Hot` that removes `hot.pid`.
 - In the debug mode of asyncio, which CI runs with `PYTHONDEVMODE=1`, a handle
   of uvloop takes the stack where it is made, with `sys._getframe` of Cython.
   The finalizer of an async generator that the end of another one frees, as
@@ -125,20 +123,20 @@ linters it shares.
 
 ## Development
 
-The distribution depends on the release of Pyjoyment on PyPI whose suite CI
-runs on the reactor, which `uv.lock` pins: Renovate raises the lowest version
-of `dependencies` to each new release, as `rangeStrategy` of `.renovaterc.json`
-is `bump`, although the reactor uses nothing newer than the `_fork` of
-`Pyjo.Reactor.Asyncio` of Pyjoyment 0.3.0. A change of Pyjoyment that
-is not released yet would be its Git repository in `[tool.uv.sources]` of
-`pyproject.toml`, until its release, and not a path to the checkout next to
-this one: uv applies the sources of a dependency of Git, so whoever installs
-the reactor from Git would get a subdirectory of this repository that does not
-exist. Before a release of the reactor, the source goes and the lowest version
-of `dependencies` becomes the release of Pyjoyment that has the change, as a
-wheel carries no sources of uv and would install the older release.
-The tests lay the checkout next to this one over it with `--with-editable`,
-so that they test what is there:
+The distribution depends on the release of Pyjoyment on PyPI. Its lowest
+version is the one that has what the reactor uses, and only `dependencies` of
+`pyproject.toml` names it. A pull request of Renovate that raises it is merged
+when the reactor needs the newer release, and closed otherwise: Lock file
+maintenance moves `uv.lock`, which CI tests with, to the newest release either
+way. A change of Pyjoyment that is not released yet would be its Git repository
+in `[tool.uv.sources]` of `pyproject.toml`, until its release, and not a path
+to the checkout next to this one: uv applies the sources of a dependency of
+Git, so whoever installs the reactor from Git would get a subdirectory of this
+repository that does not exist. Before a release of the reactor, the source
+goes and the lowest version of `dependencies` becomes the release of Pyjoyment
+that has the change, as a wheel carries no sources of uv and would install the
+older release. The tests lay the checkout next to this one over it with
+`--with-editable`, so that they test what is there:
 
 ```sh
 mise exec -- uv sync
