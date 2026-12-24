@@ -13,14 +13,11 @@ linters it shares.
 ## How it works
 
 - It is a subclass of `Pyjo.Reactor.Asyncio`, as the loop of uvloop is a loop
-  of asyncio, which overrides `_own_loop`, the loop that the reactor makes for
-  itself: a subclass of `uvloop.Loop` in the place of
-  `asyncio.new_event_loop()`. The rest of what the reactor does with a loop of
-  its own, which `_own_loop` repeats, the set of the loops that are closed at
-  the exit of the interpreter, the finalizer that closes the loop with the
-  reactor and its handler of `atexit`, are private members of
-  `Pyjo.Reactor.Asyncio`, so a change of them in Pyjoyment breaks the reactor:
-  the suite of Pyjoyment, which CI runs on the reactor, is what guards them.
+  of asyncio, which overrides `new_loop`, which makes the loop that the
+  reactor takes for its own: a subclass of `uvloop.Loop` in the place of
+  `asyncio.new_event_loop()`. What the reactor does with a loop of its own, as
+  its close with the reactor and at the exit of the interpreter, stays in
+  `Pyjo.Reactor.Asyncio`, whose private members the reactor does not use.
 - What the reactor is for is the servers of Pyjoyment, `daemon`, `prefork` and
   `prethread`, and its blocking user agent, where no loop runs and the reactor
   makes one. An ASGI server on uvloop, as uvicorn and Hypercorn, runs the loop
@@ -42,8 +39,8 @@ linters it shares.
   Python still runs when uvloop calls `PyErr_CheckSignals`.
 - The child of a fork, as a worker of `Pyjo.Server.Prefork`, moves to a new
   loop of its own, which `_fork` of `Pyjo.Reactor.Asyncio` makes with
-  `_own_loop`, so of uvloop, as libuv of the parent is not the child's. `_fork`
-  keeps the loop of the parent out of `_OWN`, as the child would close it at
+  `new_loop`, so of uvloop, as libuv of the parent is not the child's. `_fork`
+  leaves the loop of the parent alone, as the child would close it at
   the exit of the interpreter otherwise: the loop of asyncio only reports the
   closed kqueue on macOS, while libuv aborts the child before its finalizers,
   as the one of `Pyjo.Server.Hot` that removes `hot.pid`.
