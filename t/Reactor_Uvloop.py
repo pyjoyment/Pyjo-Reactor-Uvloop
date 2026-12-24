@@ -447,6 +447,9 @@ with subtest('next_tick from a signal handler'):
 
 # Not in Mojolicious: the loop of uvloop, which is what the reactor adds to Pyjo.Reactor.Asyncio
 with subtest('Loop of its own of uvloop'):
+    loop = Pyjo.Reactor.Uvloop.new().new_loop()
+    ok(isinstance(loop, uvloop.Loop), 'new loop of uvloop')
+    loop.close()
     with Pyjo.Reactor.Uvloop.new() as reactor:
         loop = reactor.loop
         ok(isinstance(loop, uvloop.Loop), 'loop of uvloop')
