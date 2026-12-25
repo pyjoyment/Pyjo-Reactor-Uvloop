@@ -138,6 +138,7 @@ _CLOCK = time.CLOCK_MONOTONIC_RAW if sys.platform == 'darwin' else time.CLOCK_MO
 class _Loop(uvloop.Loop):  # pyright: ignore[reportUntypedBaseClass]
     _halt: asyncio.Handle | None = None
     _halted = False
+    _stops = False
     _relay: tuple[socket.socket, socket.socket] | None = None
 
     # After stop, uvloop ends the iteration of libuv, and the iteration that a callback of I/O stops goes on to the poll of
@@ -148,17 +149,25 @@ class _Loop(uvloop.Loop):  # pyright: ignore[reportUntypedBaseClass]
     # stop in a ready callback, as a timer of no time of the reactor, does not halt the poll of its own iteration, as the
     # loop of asyncio runs the callbacks of its select along with it, which would starve the I/O otherwise
     def run_forever(self) -> None:
+        if self.is_running():
+            return super().run_forever()
         self._halted = False
         try:
             return self._relayed()
         finally:
-            self._halted = False
+            self._halted = self._stops = False
             if (halt := self._halt) is not None:
                 self._halt = None
                 halt.cancel()
 
+    # uvloop queues each stop as a callback, where the loop of asyncio only sets a flag, so that a second one, as of a timer
+    # that is due in the last iteration, would be left for the next run and end it at once, as the one in which the reactor
+    # cancels its tasks when it closes, which would raise a RuntimeError; a run takes one stop
     def stop(self) -> None:
-        if self._halt is None and self.is_running():
+        if self._stops:
+            return
+        self._stops = True
+        if self.is_running():
             self._halt = self.call_soon(self._halting)
         super().stop()
 

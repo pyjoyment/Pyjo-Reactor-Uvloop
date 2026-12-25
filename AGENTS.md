@@ -65,6 +65,12 @@ linters it shares.
   own iteration, which the loop of asyncio runs too, and which would starve
   the I/O of `one_tick` otherwise. The halt relies on a handle that is ready
   being ready in the next run still.
+- uvloop queues each stop as a callback, where the loop of asyncio sets a
+  flag. A second stop in the last iteration of a run, as of a timer that is
+  due then, would be left for the next run and end it at once: `close` of the
+  reactor, which runs the loop until its tasks are cancelled, raised
+  `Event loop stopped before Future completed`. `stop` of `_Loop` takes one
+  stop for a run.
 - libuv sets a handle that it watches to the non-blocking mode and never
   back, where the loop of asyncio leaves it. The mode belongs to the open file
   description, which a terminal shares with the shell, and
@@ -228,9 +234,9 @@ mise exec -- uv run --group docs --with-editable ../Pyjoyment sphinx-build -W --
 uvloop: a loop of its own, a given loop, a loop that is running, of asyncio
 and of uvloop, a coroutine, `PYJO_ASYNCIO_SLOW_CALLBACK`, the child of a fork
 and its exit, the wakeup fd of the signals, the finalizer of an async
-generator in the debug mode, a stop in a callback of I/O, the blocking mode
-of a handle, the writer of a pipe whose reader has closed it and a timer
-that is not due before its time.
+generator in the debug mode, a stop in a callback of I/O, a second stop in
+the last iteration of a run, the blocking mode of a handle, the writer of a
+pipe whose reader has closed it and a timer that is not due before its time.
 `t/docs/Reactor_Uvloop.py` runs the synopsis of the module, in both forms, as
 `t/docs` of Pyjoyment does.
 
