@@ -432,14 +432,15 @@ with subtest('next_tick from a signal handler'):
     for _ in range(100000):
         reactor.timer(10, lambda reactor: None)
     ticks = []
-    handler = signal.signal(signal.SIGALRM, lambda signum, frame: reactor.next_tick(lambda reactor: ticks.append(1)))
+    signal.signal(signal.SIGALRM, lambda signum, frame: reactor.next_tick(lambda reactor: ticks.append(1)))
     signal.setitimer(signal.ITIMER_REAL, 0.001, 0.001)
     reactor.timer(0.3, lambda reactor: reactor.stop())
     try:
         err = eval_(lambda: reactor.start())
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, handler)
+        # Not the default again, which ends the process with a signal that is still on its way
+        signal.signal(signal.SIGALRM, signal.SIG_IGN)
     is_ok(err, None, 'no error')
     ok(ticks, 'callbacks of the signal handler')
     reactor.reset()
@@ -651,7 +652,30 @@ with subtest('Stop in a callback of I/O'):
     a.close()
     b.close()
 
-# Not in Mojolicious: libuv sets a handle that it watches to the non-blocking mode, which a terminal shares with the shell
+# Not in Mojolicious: uvloop queues a stop as a callback, so that a second one in the last iteration of a run would end the
+# next one, where the loop of asyncio only sets a flag
+with subtest('Second stop in the last iteration of a run'):
+    with Pyjo.Reactor.Uvloop.new() as reactor:
+        loop = reactor.loop
+
+        def stopping():
+            loop.call_soon(time.sleep, 0.05)
+            loop.stop()
+
+        loop.call_later(0.02, loop.stop)
+        loop.call_soon(loop.call_soon, stopping)
+        loop.run_forever()
+        is_ok(loop.run_until_complete(asyncio.sleep(0.01, 'done')), 'done', 'next run not stopped')
+
+        loop.stop()
+        loop.call_soon(loop.stop)
+        loop.run_forever()
+        is_ok(
+            loop.run_until_complete(asyncio.sleep(0.01, 'done')),
+            'done',
+            'next run not stopped after a stop before a run',
+        )
+
 with subtest('Blocking mode of a handle'):
     read, write = os.pipe()
     with Pyjo.Reactor.Uvloop.new() as reactor:
@@ -690,6 +714,7 @@ with subtest('Writer of a pipe whose reader has closed it'):
 with subtest('Timer not due before its time'):
     with Pyjo.Reactor.Uvloop.new() as reactor:
         early = []
+        due_timers = []
 
         def timers(after, schedule, count=150):
             # A start anywhere within a millisecond, which a start right after a timer is not
@@ -699,27 +724,44 @@ with subtest('Timer not due before its time'):
             start = time.monotonic()
 
             def due(*args):
-                if (elapsed := time.monotonic() - start) < after:
+                due_timers.append(after)
+                if (elapsed := time.monotonic() - start) < after and counts:
                     early.append(elapsed)
                 if count > 1:
                     timers(after, schedule, count - 1)
                 else:
                     reactor.stop()
 
-            schedule(after, due)
+            counts = schedule(after, due) is not False
+
+        # The clock of the loop is rounded down, so that when it moves on by the delay between its time and call_at, as when
+        # the thread does not run there, the timer is due at once by that clock, before its time by ours, and does not count
+        def at(after, due):
+            now = reactor.loop.time()
+            reactor.loop.call_at(now + after, due)
+            return reactor.loop.time() - now < after - 0.0005
 
         timers(0.002, lambda after, due: reactor.timer(after, due))
         reactor.start()
         is_deeply_ok(early, [], 'timer of the reactor')
+        is_ok(len(due_timers), 150, 'all timers')
         early.clear()
+        due_timers.clear()
+
+        # The reactor does not watch the timers of the loop itself, and would not run without something that it watches
+        id = reactor.timer(60, lambda reactor: None)
         timers(0.002, lambda after, due: reactor.loop.call_later(after, due))
         reactor.start()
         is_deeply_ok(early, [], 'call_later')
+        is_ok(len(due_timers), 150, 'all timers')
         early.clear()
-        timers(0.002, lambda after, due: reactor.loop.call_at(reactor.loop.time() + after, due))
+        due_timers.clear()
+        timers(0.002, at)
         reactor.start()
         is_deeply_ok(early, [], 'call_at')
+        is_ok(len(due_timers), 150, 'all timers')
         early.clear()
+        reactor.remove(id)
 
         async def sleeps():
             for i in range(150):
